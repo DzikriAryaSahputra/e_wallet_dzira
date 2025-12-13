@@ -2,29 +2,54 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 class ApiService {
-  // Kita gunakan API publik gratis dari MetalPriceAPI (atau simulasi jika limit habis)
-  // Endpoint ini contoh untuk mengambil harga emas (XAU) dalam IDR
-  final String _baseUrl = 'https://api.metalpriceapi.com/v1/latest';
-  final String _apiKey = 'YOUR_API_KEY_HERE'; // Nanti kita isi atau pakai dummy
+  // --- TRIK: MENGGUNAKAN COINGECKO API (PAX GOLD) ---
+  // PAX Gold (PAXG) adalah token yang harganya 1:1 dengan Emas Asli.
+  // URL ini Gratis, Tanpa API Key, dan Limitnya sangat longgar.
+  
+  final String _paxGoldUrl = 'https://api.coingecko.com/api/v3/simple/price?ids=pax-gold&vs_currencies=idr';
 
+  // --- FUNGSI AMBIL HARGA EMAS (VIA PAXG) ---
   Future<double> getGoldPrice() async {
     try {
-      // SEMENTARA: Kita return harga dummy dulu agar aplikasi bisa jalan tanpa internet
-      // Nanti kita uncomment kode API aslinya saat tahap testing koneksi
-      await Future.delayed(Duration(seconds: 1)); // Simulasi loading [cite: 50]
-      return 1500000.00; // Harga emas simulasi per gram (Rp 1.5jt)
-      
-      /* // KODE API ASLI (Disimpan dulu)
-      final response = await http.get(Uri.parse('$_baseUrl?api_key=$_apiKey&base=IDR&currencies=XAU'));
+      final response = await http.get(Uri.parse(_paxGoldUrl));
+
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
-        return data['rates']['XAU']; 
+
+        // 1. Ambil harga 1 Troy Ounce dalam Rupiah
+        // Struktur JSON: {"pax-gold": {"idr": 35000000}}
+        double pricePerOunceIDR = (data['pax-gold']['idr'] as num).toDouble();
+
+        // 2. Konversi ke Gram
+        // 1 Troy Ounce = 31.1035 Gram
+        double pricePerGram = pricePerOunceIDR / 31.1035;
+
+        return pricePerGram;
       } else {
-        throw Exception('Gagal memuat harga emas');
+        // Jika CoinGecko sibuk (Rate Limit), pakai harga estimasi
+        print("API Limit/Error: ${response.statusCode}");
+        return 1550000.00; 
       }
-      */
     } catch (e) {
-      throw Exception('Error koneksi: $e');
+      print("Error Koneksi: $e");
+      return 1550000.00;
+    }
+  }
+
+  // --- HARGA CRYPTO LAIN (BTC & ETH) ---
+  // Tetap sama, karena CoinGecko mendukung ini juga
+  Future<Map<String, dynamic>> getCryptoPrices() async {
+    try {
+      final url = 'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=idr';
+      final response = await http.get(Uri.parse(url));
+
+      if (response.statusCode == 200) {
+        return json.decode(response.body);
+      } else {
+        return {};
+      }
+    } catch (e) {
+      return {};
     }
   }
 }

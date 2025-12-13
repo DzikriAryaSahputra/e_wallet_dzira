@@ -2,20 +2,23 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import 'package:shared_preferences/shared_preferences.dart'; // Import SharedPrefs
+import 'package:shared_preferences/shared_preferences.dart';
 
-// --- IMPORT SEMUA FILE PENDUKUNG ---
+// --- IMPORT LOCAL FILES ---
 import '../providers/theme_provider.dart';
 import '../providers/wallet_provider.dart';
 import '../utils/app_colors.dart';
 import '../models/transaction_model.dart';
+import '../services/api_service.dart';
+
+// --- IMPORT SCREEN NAVIGASI ---
 import 'topup_screen.dart';
+import 'transfer_screen.dart';
 import 'gold_screen.dart';
 import 'history_screen.dart';
 import 'transaction_detail_screen.dart';
-import 'profile_screen.dart'; // Import Profile Screen
-import 'notification_screen.dart'; // Tambahkan ini di atas
-import 'transfer_screen.dart'; // Tambahkan ini di bagian atas
+import 'profile_screen.dart';
+import 'notification_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -26,19 +29,21 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   // Format mata uang rupiah
-  final currencyFormatter = NumberFormat.currency(
-    locale: 'id_ID',
-    symbol: 'Rp ',
-    decimalDigits: 0,
-  );
-
-  // Variabel untuk menyimpan nama user
+  final currencyFormatter = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
+  
+  // State untuk Nama User
   String _username = "Dzikri Arya Sahputra";
+
+  // State untuk API Crypto
+  late Future<Map<String, dynamic>> _cryptoFuture;
+  final ApiService _apiService = ApiService();
 
   @override
   void initState() {
     super.initState();
     _loadUsername();
+    // Load harga crypto saat aplikasi dibuka
+    _cryptoFuture = _apiService.getCryptoPrices(); 
   }
 
   // Fungsi memuat nama dari penyimpanan lokal
@@ -54,7 +59,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // 1. Ambil Data dari Provider
     final themeProvider = Provider.of<ThemeProvider>(context);
     final walletProvider = Provider.of<WalletProvider>(context);
-
+    
     // 2. Ambil Tema Saat Ini
     final theme = Theme.of(context);
     final isDark = themeProvider.isDarkMode;
@@ -62,10 +67,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return Scaffold(
       body: SafeArea(
         child: RefreshIndicator(
-          // Fitur tarik ke bawah untuk refresh data saldo & transaksi
+          // Fitur tarik ke bawah untuk refresh SEMUA data
           onRefresh: () async {
-            await walletProvider.loadData();
-            await _loadUsername(); // Refresh nama juga
+            await walletProvider.loadData(); // Refresh Saldo & Transaksi
+            await _loadUsername(); // Refresh Nama
+            setState(() {
+              _cryptoFuture = _apiService.getCryptoPrices(); // Refresh Crypto
+            });
           },
           child: SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
@@ -73,34 +81,39 @@ class _DashboardScreenState extends State<DashboardScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // HEADER (Welcome & Toggle Theme)
+                // 1. HEADER (Welcome & Toggle Theme)
                 _buildHeader(theme, themeProvider, isDark),
-
+                
                 const SizedBox(height: 25),
 
-                // KARTU SALDO (Provider)
+                // 2. KARTU SALDO (Provider)
                 _buildBalanceCard(walletProvider),
 
+                const SizedBox(height: 15),
+
+                // 3. CRYPTO TICKER (REAL API) - Dengan Perbaikan Loading State
+                _buildCryptoTicker(theme, isDark),
+
                 const SizedBox(height: 25),
 
-                // TOMBOL MENU (TopUp, Transfer, Gold)
+                // 4. TOMBOL MENU (TopUp, Transfer, Gold)
                 _buildActionButtons(theme, isDark),
 
                 const SizedBox(height: 30),
 
-                // JUDUL RIWAYAT
+                // 5. JUDUL RIWAYAT
                 _buildHistoryTitle(theme),
-
+                
                 const SizedBox(height: 15),
 
-                // LIST TRANSAKSI (Maksimal 5 item)
+                // 6. LIST TRANSAKSI (Maksimal 5 item)
                 _buildTransactionList(walletProvider, theme, isDark),
               ],
             ),
           ),
         ),
       ),
-
+      
       // BOTTOM NAVIGATION BAR
       bottomNavigationBar: BottomNavigationBar(
         backgroundColor: theme.cardColor,
@@ -113,36 +126,31 @@ class _DashboardScreenState extends State<DashboardScreen> {
         items: const [
           BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
           BottomNavigationBarItem(icon: Icon(Icons.history), label: 'History'),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.notifications),
-            label: 'Notif',
-          ),
+          BottomNavigationBarItem(icon: Icon(Icons.notifications), label: 'Notif'),
           BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Profile'),
         ],
         onTap: (index) {
           if (index == 1) {
-            // Navigasi ke Halaman History Penuh
+            // Navigasi ke History
             Navigator.push(
-              context,
-              MaterialPageRoute(builder: (context) => const HistoryScreen()),
+              context, 
+              MaterialPageRoute(builder: (context) => const HistoryScreen())
             );
           } else if (index == 2) {
-            // --- UBAH DARI SNACKBAR KE NAVIGASI ---
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => const NotificationScreen(),
-              ),
-            );
+             // Navigasi ke Notifikasi
+             Navigator.push(
+               context, 
+               MaterialPageRoute(builder: (context) => const NotificationScreen())
+             );
           } else if (index == 3) {
-            // Navigasi ke Profil
-            Navigator.push(
-              context,
-              MaterialPageRoute(builder: (context) => const ProfileScreen()),
-            ).then((_) {
-              // PENTING: Saat kembali dari profil, reload nama user agar update
-              _loadUsername();
-            });
+             // Navigasi ke Profil
+             Navigator.push(
+               context, 
+               MaterialPageRoute(builder: (context) => const ProfileScreen())
+             ).then((_) {
+               // Reload nama saat kembali dari profil
+               _loadUsername();
+             });
           }
         },
       ),
@@ -151,11 +159,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   // --- WIDGET COMPONENTS ---
 
-  Widget _buildHeader(
-    ThemeData theme,
-    ThemeProvider themeProvider,
-    bool isDark,
-  ) {
+  Widget _buildHeader(ThemeData theme, ThemeProvider themeProvider, bool isDark) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
@@ -166,12 +170,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
               "Welcome👋,",
               style: GoogleFonts.poppins(
                 color: theme.textTheme.bodySmall?.color,
-                fontSize: 14,
+                fontSize: 14
               ),
             ),
-            // Menampilkan Nama Variabel (Bukan Hardcode lagi)
             Text(
-              _username,
+              _username, 
               style: GoogleFonts.poppins(
                 color: theme.textTheme.bodyMedium?.color,
                 fontSize: 20,
@@ -180,13 +183,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ],
         ),
-        // Tombol Ganti Tema
         IconButton(
           style: IconButton.styleFrom(
             backgroundColor: theme.cardColor,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
           icon: Icon(
             isDark ? Icons.light_mode : Icons.dark_mode,
@@ -227,23 +227,94 @@ class _DashboardScreenState extends State<DashboardScreen> {
               color: Colors.white.withValues(alpha: 0.2),
               borderRadius: BorderRadius.circular(20),
             ),
-            child: Text(
-              "Total Balance",
-              style: GoogleFonts.poppins(color: Colors.white, fontSize: 12),
-            ),
+            child: Text("Total Balance", style: GoogleFonts.poppins(color: Colors.white, fontSize: 12)),
           ),
           const SizedBox(height: 10),
-          // Data Saldo dari Provider
           Text(
             currencyFormatter.format(walletProvider.balance),
             style: GoogleFonts.poppins(
-              color: Colors.white,
-              fontSize: 32,
-              fontWeight: FontWeight.bold,
+              color: Colors.white, 
+              fontSize: 32, 
+              fontWeight: FontWeight.bold
             ),
           ),
         ],
       ),
+    );
+  }
+
+  // WIDGET BARU: Menampilkan Harga Crypto dengan FIX LOADING STATE
+  Widget _buildCryptoTicker(ThemeData theme, bool isDark) {
+    return FutureBuilder<Map<String, dynamic>>(
+      future: _cryptoFuture,
+      builder: (context, snapshot) {
+        
+        // KONDISI 1: SEDANG LOADING (Tampilkan Spinner, Jangan Hilang)
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
+            decoration: BoxDecoration(
+              color: theme.cardColor,
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(color: isDark ? Colors.white10 : Colors.grey.withValues(alpha: 0.1))
+            ),
+            child: Center(
+              child: SizedBox(
+                height: 20, 
+                width: 20, 
+                child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primaryLight)
+              )
+            ),
+          );
+        }
+
+        // KONDISI 2: ERROR ATAU KOSONG
+        if (snapshot.hasError || !snapshot.hasData || snapshot.data!.isEmpty) {
+          return Container(
+             padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
+             width: double.infinity,
+             decoration: BoxDecoration(
+              color: theme.cardColor,
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(color: Colors.red.withValues(alpha: 0.1))
+            ),
+             child: Text("Gagal memuat crypto", style: GoogleFonts.poppins(fontSize: 10, color: Colors.grey), textAlign: TextAlign.center),
+          );
+        }
+
+        // KONDISI 3: DATA BERHASIL DIMUAT
+        final btc = snapshot.data!['bitcoin']['idr'];
+        final eth = snapshot.data!['ethereum']['idr'];
+        final fmt = NumberFormat.compactCurrency(locale: 'id_ID', symbol: 'Rp');
+
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
+          decoration: BoxDecoration(
+            color: theme.cardColor,
+            borderRadius: BorderRadius.circular(15),
+            border: Border.all(color: isDark ? Colors.white10 : Colors.grey.withValues(alpha: 0.1))
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              // Info Bitcoin
+              Row(children: [
+                const Icon(Icons.currency_bitcoin, color: Colors.orange, size: 18),
+                const SizedBox(width: 5),
+                Text("BTC: ${fmt.format(btc)}", style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600, color: theme.textTheme.bodyMedium?.color)),
+              ]),
+              // Garis Pemisah
+              Container(width: 1, height: 20, color: Colors.grey.withValues(alpha: 0.3)), 
+              // Info Ethereum
+              Row(children: [
+                const Icon(Icons.token, color: Colors.blue, size: 18), 
+                const SizedBox(width: 5),
+                Text("ETH: ${fmt.format(eth)}", style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600, color: theme.textTheme.bodyMedium?.color)),
+              ]),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -252,103 +323,52 @@ class _DashboardScreenState extends State<DashboardScreen> {
       mainAxisAlignment: MainAxisAlignment.spaceAround,
       children: [
         // 1. TOP UP
-        _buildMenuButton(
-          Icons.add,
-          "Top Up",
-          theme,
-          isDark,
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const TopUpScreen()),
-            );
-          },
-        ),
-        // 2. TRANSFER (Placeholder)
-        // ... di dalam _buildActionButtons ...
-
-        // 2. TRANSFER (SUDAH AKTIF)
-        _buildMenuButton(
-          Icons.send,
-          "Transfer",
-          theme,
-          isDark,
-          onTap: () {
-            // Navigasi ke Halaman Transfer
-            Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const TransferScreen()),
-            );
-          },
-        ),
-        // 3. GOLD INVEST (Menu Emas)
-        _buildMenuButton(
-          Icons.monetization_on_outlined,
-          "Gold Invest",
-          theme,
-          isDark,
+        _buildMenuButton(Icons.add, "Top Up", theme, isDark, onTap: () {
+            Navigator.push(context, MaterialPageRoute(builder: (_) => const TopUpScreen()));
+        }),
+        // 2. TRANSFER
+        _buildMenuButton(Icons.send, "Transfer", theme, isDark, onTap: () {
+            Navigator.push(context, MaterialPageRoute(builder: (_) => const TransferScreen()));
+        }),
+        // 3. GOLD INVEST
+        _buildMenuButton(Icons.monetization_on_outlined, "Gold Invest", theme, isDark, 
           isGoldMenu: true,
           onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const GoldScreen()),
-            );
-          },
+            Navigator.push(context, MaterialPageRoute(builder: (_) => const GoldScreen()));
+          }
         ),
       ],
     );
   }
 
-  Widget _buildMenuButton(
-    IconData icon,
-    String label,
-    ThemeData theme,
-    bool isDark, {
-    required VoidCallback onTap,
-    bool isGoldMenu = false,
-  }) {
+  Widget _buildMenuButton(IconData icon, String label, ThemeData theme, bool isDark, {required VoidCallback onTap, bool isGoldMenu = false}) {
     return GestureDetector(
       onTap: onTap,
       child: Column(
         children: [
           Container(
-            height: 65,
-            width: 65,
+            height: 65, width: 65,
             decoration: BoxDecoration(
               color: theme.cardColor,
               borderRadius: BorderRadius.circular(20),
               border: Border.all(
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.05)
-                    : Colors.grey.withValues(alpha: 0.2),
+                color: isDark ? Colors.white.withValues(alpha: 0.05) : Colors.grey.withValues(alpha: 0.2)
               ),
-              boxShadow: isDark
-                  ? []
-                  : [
-                      BoxShadow(
-                        color: Colors.grey.withValues(alpha: 0.1),
-                        blurRadius: 10,
-                        offset: const Offset(0, 5),
-                      ),
-                    ],
+              boxShadow: isDark ? [] : [
+                BoxShadow(color: Colors.grey.withValues(alpha: 0.1), blurRadius: 10, offset: const Offset(0,5))
+              ],
             ),
             child: Icon(
-              icon,
-              color: isGoldMenu
-                  ? Colors.amber
-                  : (isDark ? Colors.white : AppColors.primaryDark),
-              size: 30,
+              icon, 
+              color: isGoldMenu ? Colors.amber : (isDark ? Colors.white : AppColors.primaryDark), 
+              size: 30
             ),
           ),
           const SizedBox(height: 8),
           Text(
             label,
-            style: GoogleFonts.poppins(
-              color: theme.textTheme.bodySmall?.color,
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
+            style: GoogleFonts.poppins(color: theme.textTheme.bodySmall?.color, fontSize: 12, fontWeight: FontWeight.w500),
+          )
         ],
       ),
     );
@@ -368,28 +388,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
         GestureDetector(
           onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(builder: (context) => const HistoryScreen()),
-            );
+             Navigator.push(context, MaterialPageRoute(builder: (context) => const HistoryScreen()));
           },
           child: Text(
             "See All",
-            style: GoogleFonts.poppins(
-              color: theme.textTheme.bodySmall?.color,
-              fontSize: 14,
-            ),
+            style: GoogleFonts.poppins(color: theme.textTheme.bodySmall?.color, fontSize: 14),
           ),
         ),
       ],
     );
   }
 
-  Widget _buildTransactionList(
-    WalletProvider provider,
-    ThemeData theme,
-    bool isDark,
-  ) {
+  Widget _buildTransactionList(WalletProvider provider, ThemeData theme, bool isDark) {
     if (provider.isLoading) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -405,17 +415,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
         child: Column(
           children: [
-            Icon(
-              Icons.receipt_long,
-              size: 40,
-              color: Colors.grey.withValues(alpha: 0.5),
-            ),
+            Icon(Icons.receipt_long, size: 40, color: Colors.grey.withValues(alpha: 0.5)),
             const SizedBox(height: 10),
             Text(
               "Belum ada transaksi",
-              style: GoogleFonts.poppins(
-                color: theme.textTheme.bodySmall?.color,
-              ),
+              style: GoogleFonts.poppins(color: theme.textTheme.bodySmall?.color),
             ),
           ],
         ),
@@ -426,20 +430,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return ListView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      itemCount: provider.transactions.length > 5
-          ? 5
-          : provider.transactions.length,
+      itemCount: provider.transactions.length > 5 ? 5 : provider.transactions.length,
       itemBuilder: (context, index) {
         final trx = provider.transactions[index];
-        // BUNGKUS DENGAN GESTURE DETECTOR AGAR BISA DIKLIK KE DETAIL
         return GestureDetector(
           onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => TransactionDetailScreen(transaction: trx),
-              ),
-            );
+            Navigator.push(context, MaterialPageRoute(builder: (_) => TransactionDetailScreen(transaction: trx)));
           },
           child: _buildTransactionItem(trx, theme, isDark),
         );
@@ -447,11 +443,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildTransactionItem(
-    TransactionModel trx,
-    ThemeData theme,
-    bool isDark,
-  ) {
+  Widget _buildTransactionItem(TransactionModel trx, ThemeData theme, bool isDark) {
     bool isExpense = trx.type == 'transfer' || trx.type == 'buy_gold';
     IconData icon;
     Color iconColor;
@@ -483,24 +475,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
       decoration: BoxDecoration(
         color: theme.cardColor,
         borderRadius: BorderRadius.circular(20),
-        boxShadow: theme.brightness == Brightness.light
-            ? [
-                BoxShadow(
-                  color: Colors.grey.withValues(alpha: 0.1),
-                  blurRadius: 10,
-                  offset: const Offset(0, 5),
-                ),
-              ]
-            : [],
+        boxShadow: theme.brightness == Brightness.light 
+          ? [BoxShadow(color: Colors.grey.withValues(alpha: 0.1), blurRadius: 10, offset: const Offset(0, 5))] 
+          : [],
       ),
       child: Row(
         children: [
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: isDark
-                  ? AppColors.darkBackground
-                  : const Color(0xFFEEEFFF),
+              color: isDark ? AppColors.darkBackground : const Color(0xFFEEEFFF),
               borderRadius: BorderRadius.circular(12),
             ),
             child: Icon(icon, color: iconColor),
@@ -519,22 +503,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                   overflow: TextOverflow.ellipsis,
                 ),
-                Text(
-                  formattedDate,
-                  style: GoogleFonts.poppins(
-                    color: theme.textTheme.bodySmall?.color,
-                    fontSize: 12,
-                  ),
-                ),
+                Text(formattedDate, style: GoogleFonts.poppins(color: theme.textTheme.bodySmall?.color, fontSize: 12)),
               ],
             ),
           ),
           Text(
             "${isExpense ? '-' : '+'} ${currencyFormatter.format(trx.amount)}",
             style: GoogleFonts.poppins(
-              color: isExpense
-                  ? (isDark ? Colors.white : Colors.black)
-                  : Colors.green,
+              color: isExpense ? (isDark ? Colors.white : Colors.black) : Colors.green,
               fontWeight: FontWeight.bold,
               fontSize: 14,
             ),

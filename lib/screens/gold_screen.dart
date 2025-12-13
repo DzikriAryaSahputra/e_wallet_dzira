@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../providers/wallet_provider.dart';
 import '../utils/app_colors.dart';
+import '../services/api_service.dart'; // Import API Service
 
 class GoldScreen extends StatefulWidget {
   const GoldScreen({super.key});
@@ -14,12 +15,13 @@ class GoldScreen extends StatefulWidget {
 }
 
 class _GoldScreenState extends State<GoldScreen> {
-  // Simulasi Harga Emas (Beli & Jual)
-  final double _buyPrice = 1350000;
-  final double _sellPrice = 1300000;
+  // Variabel Harga (Tidak lagi final/hardcode, karena akan berubah sesuai API)
+  double _buyPrice = 0; 
+  double _sellPrice = 0;
   
   final TextEditingController _amountController = TextEditingController();
-  bool _isLoading = false;
+  final ApiService _apiService = ApiService(); // Instance API
+  bool _isLoading = true;
 
   @override
   void initState() {
@@ -27,16 +29,41 @@ class _GoldScreenState extends State<GoldScreen> {
     _loadGoldPrice();
   }
 
+  // --- FUNGSI AMBIL HARGA DARI API ---
   Future<void> _loadGoldPrice() async {
     setState(() => _isLoading = true);
-    await Future.delayed(const Duration(seconds: 1)); 
-    setState(() => _isLoading = false);
+
+    try {
+      // Panggil fungsi API yang sudah kita update sebelumnya
+      double price = await _apiService.getGoldPrice();
+      
+      setState(() {
+        _buyPrice = price;
+        // Simulasi Spread: Harga Jual (Buyback) biasanya lebih murah 4% dari harga beli
+        _sellPrice = price * 0.96; 
+        _isLoading = false;
+      });
+    } catch (e) {
+      setState(() {
+        // Jika error, fallback ke harga estimasi
+        _buyPrice = 1500000;
+        _sellPrice = 1440000;
+        _isLoading = false;
+      });
+    }
   }
 
   // --- LOGIKA TRANSAKSI ---
   void _showTransactionDialog(bool isBuying) {
+    // Cegah transaksi jika harga belum termuat (masih 0)
+    if (_buyPrice == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Tunggu harga emas termuat...")));
+      return;
+    }
+
     _amountController.clear();
     final wallet = Provider.of<WalletProvider>(context, listen: false);
+    final currencyFormatter = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
     
     showModalBottomSheet(
       context: context,
@@ -55,14 +82,24 @@ class _GoldScreenState extends State<GoldScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  isBuying ? "Beli Emas" : "Jual Emas",
-                  style: GoogleFonts.poppins(fontSize: 20, fontWeight: FontWeight.bold),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      isBuying ? "Beli Emas" : "Jual Emas",
+                      style: GoogleFonts.poppins(fontSize: 20, fontWeight: FontWeight.bold),
+                    ),
+                    // Tampilkan harga acuan di dialog
+                    Text(
+                      "@ ${currencyFormatter.format(isBuying ? _buyPrice : _sellPrice)}/g",
+                      style: GoogleFonts.poppins(fontSize: 12, color: Colors.grey),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 10),
                 Text(
                   isBuying 
-                    ? "Saldo Anda: ${NumberFormat.currency(locale: 'id', symbol: 'Rp ').format(wallet.balance)}"
+                    ? "Saldo Anda: ${currencyFormatter.format(wallet.balance)}"
                     : "Aset Emas Anda: ${wallet.goldBalance.toStringAsFixed(3)} gram",
                   style: GoogleFonts.poppins(color: Colors.grey),
                 ),
@@ -120,6 +157,7 @@ class _GoldScreenState extends State<GoldScreen> {
       _showError("Saldo Rupiah tidak cukup!");
       return;
     }
+    // Gunakan _buyPrice yang didapat dari API
     bool success = await wallet.buyGold(rupiahAmount, _buyPrice);
     if (success) _showSuccess("Berhasil membeli emas!");
   }
@@ -130,6 +168,7 @@ class _GoldScreenState extends State<GoldScreen> {
       _showError("Saldo Emas tidak cukup!");
       return;
     }
+    // Gunakan _sellPrice yang didapat dari API
     bool success = await wallet.sellGold(gramAmount, _sellPrice);
     if (success) _showSuccess("Berhasil menjual emas!");
   }
@@ -146,7 +185,9 @@ class _GoldScreenState extends State<GoldScreen> {
     final theme = Theme.of(context);
     final wallet = Provider.of<WalletProvider>(context);
     final currencyFormatter = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
-    double goldValue = wallet.goldBalance * _sellPrice;
+    
+    // Nilai aset user berdasarkan harga jual saat ini
+    double goldValue = wallet.goldBalance * (_sellPrice == 0 ? _buyPrice : _sellPrice);
 
     return Scaffold(
       appBar: AppBar(
@@ -158,12 +199,19 @@ class _GoldScreenState extends State<GoldScreen> {
           icon: Icon(Icons.arrow_back_ios, color: theme.iconTheme.color),
           onPressed: () => Navigator.pop(context),
         ),
+        actions: [
+          // Tombol Refresh Harga
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: _loadGoldPrice,
+          )
+        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
         child: Column(
           children: [
-            // 1. GRAFIK HARGA (MENGGUNAKAN CUSTOM PAINTER AGAR SELALU MUNCUL)
+            // 1. GRAFIK HARGA (MENGGUNAKAN CUSTOM PAINTER)
             Container(
               height: 220,
               width: double.infinity,
@@ -177,7 +225,7 @@ class _GoldScreenState extends State<GoldScreen> {
               ),
               child: Stack(
                 children: [
-                  // Latar Belakang Grafik (Garis-garis)
+                  // Latar Belakang Grafik
                   Positioned.fill(
                     child: CustomPaint(
                       painter: ChartBackgroundPainter(isDark: theme.brightness == Brightness.dark),
@@ -186,7 +234,7 @@ class _GoldScreenState extends State<GoldScreen> {
                   // Grafik Garis Emas
                   Positioned.fill(
                     child: Padding(
-                      padding: const EdgeInsets.only(top: 40), // Beri jarak untuk teks harga
+                      padding: const EdgeInsets.only(top: 40),
                       child: CustomPaint(
                         painter: GoldChartPainter(),
                       ),
@@ -196,9 +244,12 @@ class _GoldScreenState extends State<GoldScreen> {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text("Harga Beli Saat Ini", style: GoogleFonts.poppins(color: Colors.grey, fontSize: 12)),
+                      Text("Harga Beli Saat Ini (Live)", style: GoogleFonts.poppins(color: Colors.grey, fontSize: 12)),
                       _isLoading 
-                          ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                          ? Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: Text("Memuat harga...", style: GoogleFonts.poppins(fontSize: 18, color: Colors.grey)),
+                            )
                           : Text(
                               currencyFormatter.format(_buyPrice),
                               style: GoogleFonts.poppins(
@@ -207,6 +258,11 @@ class _GoldScreenState extends State<GoldScreen> {
                                 fontWeight: FontWeight.bold
                               ),
                             ),
+                      if (!_isLoading)
+                        Text(
+                          "Buyback: ${currencyFormatter.format(_sellPrice)}",
+                          style: GoogleFonts.poppins(color: Colors.green, fontSize: 12),
+                        ),
                     ],
                   ),
                 ],
@@ -302,7 +358,7 @@ class _GoldScreenState extends State<GoldScreen> {
                   const SizedBox(width: 15),
                   Expanded(
                     child: Text(
-                      "Harga emas fluktuatif. Pastikan cek harga sebelum transaksi.",
+                      "Harga emas diambil dari pasar dunia (GoldAPI) dan diupdate secara real-time saat halaman dibuka.",
                       style: GoogleFonts.poppins(fontSize: 12, color: theme.textTheme.bodySmall?.color),
                     ),
                   )

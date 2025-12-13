@@ -2,15 +2,8 @@
 
 Aplikasi ini dibuat untuk memenuhi UAS Pemrograman Mobile
 
-## Getting Started
+## Apa Itu DZIRA?
 
-This project is a starting point for a Flutter application.
+* DZIRA bukan sekadar E-Wallet biasa untuk menyimpan uang. Ini adalah platform keuangan hybrid yang menggabungkan fungsi transaksi sehari-hari (seperti Transfer dan Top Up) dengan fitur Investasi Digital.
 
-A few resources to get you started if this is your first Flutter project:
-
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+* Keunggulan utamanya adalah pengguna dapat melakukan simulasi jual-beli Emas dengan harga pasar dunia yang Real-Time (menggunakan API), serta memantau pergerakan harga Kripto (Bitcoin/Ethereum) langsung dari dashboard. Tujuannya adalah membantu pengguna, khususnya mahasiswa, belajar mengelola transaksi sekaligus belajar berinvestasi dalam satu aplikasi.
