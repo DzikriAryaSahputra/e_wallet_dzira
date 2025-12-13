@@ -44,7 +44,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   _buildPage(
                     image: Icons.account_balance_wallet_rounded, // Bisa diganti gambar aset
                     title: "Selamat Datang di\nDZIRA",
-                    description: "Kelola keuangan pribadi dan investasi emas Anda dalam satu genggaman tangan.",
+                    description: "Kelola keuangan pribadi dan investasi emas Anda dalam satu genggaman tangan.\n\nApa itu DZIRA?\nDZIRA Kepanjangan dari Dzikri Arya",
                     color: AppColors.primaryLight,
                   ),
 
@@ -52,7 +52,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   _buildPage(
                     image: Icons.verified_user_rounded,
                     title: "Simulasi Keuangan\nCerdas & Aman",
-                    description: "Aplikasi ini dibuat untuk memenuhi UAS Pemrograman Mobile\nSistem Informasi 5A.\n\nCreated by:\nDzikri Arya Sahputra (NIM: 701230035)\ngithub.com/DzikriAryaSahputra\n\nDosen Pengampu:\nAhmad Nasukha, S.Hum., M.S.I",
+                    description: "Aplikasi ini dibuat untuk memenuhi UAS Pemrograman Mobile\n\nCreated by:\nDzikri Arya Sahputra (NIM: 701230035)\ngithub.com/DzikriAryaSahputra\n\nDosen Pengampu:\nAhmad Nasukha, S.Hum., M.S.I",
                     color: Colors.purpleAccent,
                   ),
                 ],

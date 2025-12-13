@@ -1,207 +1,258 @@
 import 'package:flutter/material.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:path/path.dart';
+
 import '../models/transaction_model.dart';
-import '../services/db_helper.dart';
-import '../services/api_service.dart';
 
 class WalletProvider with ChangeNotifier {
-  // --- STATE (Data yang berubah-ubah) ---
-  double _balance = 0;
-  double _goldBalance = 0; // Dalam gram
+  Database? _database;
+
+  Future<Database> get database async {
+    if (_database != null) return _database!;
+    _database = await _initDB();
+    return _database!;
+  }
+
+  Future<Database> _initDB() async {
+    String path = join(await getDatabasesPath(), 'dzira_wallet.db');
+    // Hapus database lama jika versi berubah (opsional, tapi aman untuk dev)
+    // await deleteDatabase(path); 
+    
+    return await openDatabase(
+      path,
+      version: 1,
+      onCreate: (db, version) async {
+        // 1. Tabel Transaksi
+        await db.execute('''
+          CREATE TABLE transactions(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT,
+            amount REAL,
+            date TEXT,
+            type TEXT
+          )
+        ''');
+        
+        // 2. Tabel Info Saldo (Agar tidak reset saat restart)
+        await db.execute('''
+          CREATE TABLE wallet_info(
+            id INTEGER PRIMARY KEY,
+            balance REAL,
+            goldBalance REAL
+          )
+        ''');
+        
+        // 3. Isi Data Awal (Saldo 0)
+        await db.insert('wallet_info', {'id': 1, 'balance': 0.0, 'goldBalance': 0.0});
+      },
+    );
+  }
+
+  // State Data
+  double _balance = 0.0;
+  double _goldBalance = 0.0;
   List<TransactionModel> _transactions = [];
   bool _isLoading = false;
 
-  // --- GETTER (Agar UI bisa membaca data) ---
   double get balance => _balance;
   double get goldBalance => _goldBalance;
   List<TransactionModel> get transactions => _transactions;
   bool get isLoading => _isLoading;
 
-  // --- SERVICES ---
-  final DatabaseHelper _dbHelper = DatabaseHelper();
-  final ApiService _apiService = ApiService();
+  // --- LOGIC UTAMA ---
 
-  // 1. LOAD DATA (Dijalankan saat aplikasi dibuka)
+  // 1. Load Data (DENGAN PENGAMAN TRY-CATCH)
   Future<void> loadData() async {
-    _isLoading = true;
-    notifyListeners();
+    try {
+      _isLoading = true;
+      notifyListeners(); // Update UI jadi Loading...
 
-    // Ambil semua transaksi dari SQLite
-    _transactions = await _dbHelper.getTransactions();
-    
-    // Hitung ulang saldo berdasarkan riwayat transaksi agar akurat
-    _recalculateBalances();
-
-    _isLoading = false;
-    notifyListeners();
-  }
-
-  // Fungsi privat untuk menghitung total saldo dari riwayat
-  void _recalculateBalances() {
-    double tempBalance = 0;
-    double tempGold = 0;
-
-    for (var trx in _transactions) {
-      if (trx.type == 'topup') {
-        tempBalance += trx.amount;
-      } else if (trx.type == 'transfer' || trx.type == 'expense') {
-        tempBalance -= trx.amount;
-      } else if (trx.type == 'buy_gold') {
-        tempBalance -= trx.amount; // Rupiah berkurang
-        
-        // LOGIKA BARU: Kita ambil jumlah gram dari Judul Transaksi
-        // Format judul: "Beli Emas 0.050g"
-        try {
-          // Ambil teks antara "Emas " dan "g"
-          String gramString = trx.title.split('Emas ')[1].split('g')[0];
-          tempGold += double.parse(gramString);
-        } catch (e) {
-          // Abaikan jika format salah
-        }
-      } else if (trx.type == 'sell_gold') {
-        tempBalance += trx.amount; // Rupiah bertambah
-        
-        // Kurangi gram
-        try {
-          String gramString = trx.title.split('Emas ')[1].split('g')[0];
-          tempGold -= double.parse(gramString);
-        } catch (e) {
-          // Abaikan
-        }
+      final db = await database;
+      
+      // Cek apakah tabel wallet_info ada isinya?
+      final walletData = await db.query('wallet_info', where: 'id = ?', whereArgs: [1]);
+      
+      if (walletData.isNotEmpty) {
+        _balance = walletData.first['balance'] as double;
+        _goldBalance = walletData.first['goldBalance'] as double;
+      } else {
+        // Jika kosong (kasus langka), kita isi default
+        _balance = 0.0;
+        _goldBalance = 0.0;
+        await db.insert('wallet_info', {'id': 1, 'balance': 0.0, 'goldBalance': 0.0});
       }
+
+      // Ambil Transaksi
+      final List<Map<String, dynamic>> maps = await db.query('transactions', orderBy: 'date DESC');
+      
+      _transactions = List.generate(maps.length, (i) {
+        return TransactionModel(
+          id: maps[i]['id'],
+          title: maps[i]['title'],
+          amount: maps[i]['amount'],
+          date: maps[i]['date'],
+          type: maps[i]['type'],
+        );
+      });
+
+    } catch (e) {
+      print("ERROR DATABASE: $e");
+      // Jika error, set saldo 0 agar aplikasi tidak loading selamanya
+      _balance = 0.0;
+      _transactions = [];
+    } finally {
+      // BAGIAN PENTING: Apapun yang terjadi, matikan loading!
+      _isLoading = false;
+      notifyListeners();
     }
-    
-    _balance = tempBalance;
-    _goldBalance = tempGold; // Update state emas
   }
 
-  // 2. FITUR TOP UP (Menambah Saldo)
+  // Update Saldo ke Database
+  Future<void> _updateWalletInfo() async {
+    final db = await database;
+    await db.update(
+      'wallet_info',
+      {'balance': _balance, 'goldBalance': _goldBalance},
+      where: 'id = ?',
+      whereArgs: [1],
+    );
+    notifyListeners();
+  }
+
+  // 2. Top Up (Fix)
   Future<void> topUp(double amount) async {
-    final newTrx = TransactionModel(
-      title: "Top Up Saldo",
-      type: 'topup',
-      amount: amount,
-      date: DateTime.now().toString(), // Simpan format string
-    );
+    try {
+      final db = await database;
+      _balance += amount; 
 
-    // Simpan ke SQLite
-    await _dbHelper.insertTransaction(newTrx);
-    
-    // Update State Lokal (biar UI langsung berubah tanpa loading lama)
-    _transactions.insert(0, newTrx); 
-    _balance += amount;
-    
-    notifyListeners();
-  }
-
-  // 3. FITUR TRANSFER (Mengurangi Saldo)
-  Future<bool> transfer(double amount, String note) async {
-    if (_balance < amount) return false; // Saldo tidak cukup
-
-    final newTrx = TransactionModel(
-      title: "Transfer ke $note",
-      type: 'transfer',
-      amount: amount,
-      date: DateTime.now().toString(),
-    );
-
-    await _dbHelper.insertTransaction(newTrx);
-    _transactions.insert(0, newTrx);
-    _balance -= amount;
-    
-    notifyListeners();
-    return true;
-  }
-
-  // 4. BELI EMAS (Rupiah -> Gram)
-  Future<bool> buyGold(double amountRupiah, double currentPricePerGram) async {
-    if (_balance < amountRupiah) return false;
-
-    // Hitung dapat berapa gram
-    double goldGot = amountRupiah / currentPricePerGram;
-
-    final newTrx = TransactionModel(
-      title: "Beli Emas ${goldGot.toStringAsFixed(3)}g",
-      type: 'buy_gold',
-      amount: amountRupiah, // Yang dicatat rupiah yang keluar
-      date: DateTime.now().toString(),
-    );
-
-    await _dbHelper.insertTransaction(newTrx);
-    _transactions.insert(0, newTrx);
-    
-    _balance -= amountRupiah;
-    _goldBalance += goldGot; // Tambah saldo emas
-    
-    notifyListeners();
-    return true;
-  }
-
-  // 5. JUAL EMAS (Gram -> Rupiah)
-  Future<bool> sellGold(double amountGram, double currentPricePerGram) async {
-    if (_goldBalance < amountGram) return false;
-
-    double rupiahGot = amountGram * currentPricePerGram;
-
-    final newTrx = TransactionModel(
-      title: "Jual Emas ${amountGram.toStringAsFixed(3)}g",
-      type: 'sell_gold',
-      amount: rupiahGot, // Yang dicatat rupiah yang masuk
-      date: DateTime.now().toString(),
-    );
-
-    await _dbHelper.insertTransaction(newTrx);
-    _transactions.insert(0, newTrx);
-    
-    _balance += rupiahGot;
-    _goldBalance -= amountGram; // Kurangi saldo emas
-    
-    notifyListeners();
-    return true;
-  }
-
-  // 6. AMBIL HARGA EMAS TERBARU (API)
-  Future<double> fetchLiveGoldPrice() async {
-    return await _apiService.getGoldPrice();
-  }
-  Future<void> deleteTransaction(int id) async {
-    await _dbHelper.deleteTransaction(id);
-    
-    // Hapus dari list di memori
-    _transactions.removeWhere((item) => item.id == id);
-    
-    // Hitung ulang saldo karena ada transaksi hilang
-    _recalculateBalances();
-    
-    notifyListeners();
-  }
-
-  // 8. EDIT TRANSAKSI
-  Future<void> updateTransactionTitle(int id, String newTitle) async {
-    await _dbHelper.updateTransaction(id, newTitle);
-    
-    // Update di list memori
-    int index = _transactions.indexWhere((item) => item.id == id);
-    if (index != -1) {
-      // Kita buat object baru dengan title baru (karena TransactionModel final)
-      TransactionModel old = _transactions[index];
-      _transactions[index] = TransactionModel(
-        id: old.id,
-        title: newTitle, // Ini yang berubah
-        type: old.type,
-        amount: old.amount,
-        date: old.date,
+      TransactionModel trx = TransactionModel(
+        title: "Top Up Saldo",
+        amount: amount,
+        date: DateTime.now().toIso8601String(),
+        type: "topup",
       );
+      
+      await db.insert('transactions', trx.toMap());
+      await _updateWalletInfo(); 
+      await loadData(); // Refresh UI
+    } catch (e) {
+      print("Gagal Topup: $e");
     }
-    
-    notifyListeners();
   }
-  // 9. RESET DOMPET (Hapus Semua Data)
-  Future<void> resetWallet() async {
-    await _dbHelper.clearAllTransactions(); // Hapus di SQL
-    _transactions.clear(); // Hapus di List Memori
-    _balance = 0;
-    _goldBalance = 0;
-    notifyListeners();
-  }
-} // Tutup kurawal class WalletProvider
 
+  // 3. Transfer
+  Future<bool> transfer(double amount, String note) async {
+    if (_balance < amount) return false;
+
+    try {
+      final db = await database;
+      _balance -= amount;
+
+      TransactionModel trx = TransactionModel(
+        title: note,
+        amount: amount,
+        date: DateTime.now().toIso8601String(),
+        type: "transfer",
+      );
+
+      await db.insert('transactions', trx.toMap());
+      await _updateWalletInfo();
+      await loadData();
+      return true;
+    } catch (e) {
+      print("Gagal Transfer: $e");
+      return false;
+    }
+  }
+
+  // 4. Beli Emas
+  Future<bool> buyGold(double rupiahAmount, double currentGoldPrice) async {
+    if (_balance < rupiahAmount) return false;
+
+    try {
+      double gramGot = rupiahAmount / currentGoldPrice;
+      final db = await database;
+      _balance -= rupiahAmount; 
+      _goldBalance += gramGot;  
+
+      TransactionModel trx = TransactionModel(
+        title: "Beli Emas (${gramGot.toStringAsFixed(3)} g)",
+        amount: rupiahAmount,
+        date: DateTime.now().toIso8601String(),
+        type: "buy_gold",
+      );
+
+      await db.insert('transactions', trx.toMap());
+      await _updateWalletInfo();
+      await loadData();
+      return true;
+    } catch (e) {
+      print("Gagal Beli Emas: $e");
+      return false;
+    }
+  }
+
+  // 5. Jual Emas
+  Future<bool> sellGold(double gramAmount, double currentBuybackPrice) async {
+    if (_goldBalance < gramAmount) return false;
+
+    try {
+      double rupiahGot = gramAmount * currentBuybackPrice;
+      final db = await database;
+      _goldBalance -= gramAmount; 
+      _balance += rupiahGot;      
+
+      TransactionModel trx = TransactionModel(
+        title: "Jual Emas (${gramAmount.toStringAsFixed(3)} g)",
+        amount: rupiahGot,
+        date: DateTime.now().toIso8601String(),
+        type: "sell_gold",
+      );
+
+      await db.insert('transactions', trx.toMap());
+      await _updateWalletInfo();
+      await loadData();
+      return true;
+    } catch (e) {
+      print("Gagal Jual Emas: $e");
+      return false;
+    }
+  }
+
+  // 6. Update Judul
+  Future<void> updateTransactionTitle(int id, String newTitle) async {
+    final db = await database;
+    await db.update('transactions', {'title': newTitle}, where: 'id = ?', whereArgs: [id]);
+    await loadData();
+  }
+
+  // 7. Delete Transaction
+  Future<void> deleteTransaction(int id) async {
+    final db = await database;
+    final data = await db.query('transactions', where: 'id = ?', whereArgs: [id]);
+    
+    if (data.isNotEmpty) {
+      double amount = data.first['amount'] as double;
+      String type = data.first['type'] as String;
+
+      if (type == 'topup' || type == 'sell_gold') {
+        _balance -= amount;
+      } else if (type == 'transfer' || type == 'buy_gold') {
+        _balance += amount;
+      }
+      await _updateWalletInfo();
+    }
+    await db.delete('transactions', where: 'id = ?', whereArgs: [id]);
+    await loadData();
+  }
+
+  // 8. Reset Data
+  Future<void> resetWallet() async {
+    final db = await database;
+    await db.delete('transactions');
+    _balance = 0.0;
+    _goldBalance = 0.0;
+    await _updateWalletInfo();
+    await loadData();
+  }
+}

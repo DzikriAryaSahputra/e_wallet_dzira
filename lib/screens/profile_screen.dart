@@ -130,7 +130,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     style: GoogleFonts.poppins(fontSize: 22, fontWeight: FontWeight.bold, color: theme.textTheme.bodyMedium?.color),
                   ),
                   Text(
-                    "Mahasiswa Mobile Programming",
+                    "Sistem Informasi 5A",
                     style: GoogleFonts.poppins(fontSize: 14, color: Colors.grey),
                   ),
                   const SizedBox(height: 10),
@@ -191,9 +191,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
               onTap: () {
                 showAboutDialog(
                   context: context, 
-                  applicationName: "DZIRA Wallet",
+                  applicationName: "DZIRA",
                   applicationVersion: "1.0.0",
-                  applicationLegalese: "Dibuat untuk tugas UAS Pemrograman Mobile 5A.",
+                  applicationLegalese: "Dibuat untuk tugas UAS Pemrograman Mobile 5A.\nNama: Dzikri Arya Sahputra\nNIM: 701230035",
                 );
               },
             ),
